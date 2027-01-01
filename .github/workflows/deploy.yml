@@ -74,7 +74,7 @@ jobs:
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
-            - name: Deploy immutable image to Azure
+      - name: Deploy immutable image to Azure
         env:
           IMAGE_DIGEST: ${{ steps.docker-build.outputs.digest }}
         run: |
