@@ -74,7 +74,8 @@ builder.Services.AddSwaggerGen(options =>
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlServer(
-        builder.Configuration.GetConnectionString("DefaultConnection")
+        builder.Configuration.GetConnectionString("DefaultConnection"),
+        sqlOptions => sqlOptions.EnableRetryOnFailure()
     )
 );
 
@@ -141,8 +142,9 @@ app.UseExceptionHandler(errorApp =>
                 Message =
                     "An unexpected error occurred",
 
-                Details =
-                    exception?.Message
+                Details = app.Environment.IsDevelopment()
+                    ? exception?.Message
+                    : null
             };
 
         await context.Response
@@ -178,13 +180,17 @@ app.MapGet("/", () =>
     });
 });
 
-using (var scope = app.Services.CreateScope())
+if (app.Environment.IsDevelopment())
 {
-    var context =
-        scope.ServiceProvider
-            .GetRequiredService<AppDbContext>();
+    using var scope = app.Services.CreateScope();
 
-    DbSeeder.Seed(context);
+    var context = scope.ServiceProvider
+        .GetRequiredService<AppDbContext>();
+
+    DbSeeder.Seed(
+        context,
+        app.Configuration["SeedAdmin:Password"]
+    );
 }
 
 app.Run();
