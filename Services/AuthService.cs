@@ -15,7 +15,7 @@ public class AuthService
     public AuthService(
         AppDbContext context,
         JwtService jwtService,
-        ILogger<AuthService> logger 
+        ILogger<AuthService> logger
     )
     {
         _context = context;
@@ -38,38 +38,22 @@ public class AuthService
 
     public async Task<string?> Login(LoginRequest request)
     {
-        var user =
-            await _context.Users
-                .FirstOrDefaultAsync(
-                    u => u.Username == request.Username
-                );
+        var user = await _context.Users
+            .FirstOrDefaultAsync(
+                u => u.Username == request.Username
+            );
 
-        _logger.LogInformation("Username: {Username}", request.Username);
-        _logger.LogInformation("Password: {Password}", request.Password);
-        _logger.LogInformation("User found: {UserFound}", user != null);
-
-        if (user != null)
+        if (user == null ||
+            !BCrypt.Net.BCrypt.Verify(
+                request.Password,
+                user.PasswordHash
+            ))
         {
-            var valid = BCrypt.Net.BCrypt.Verify(
-                request.Password,
-                user.PasswordHash
-            );
-
-            _logger.LogInformation("Password valid: {PasswordValid}", valid);
+            _logger.LogInformation("Authentication failed.");
+            return null;
         }
-
-        if (user == null)
-            return null;
-
-        var isPasswordValid =
-            BCrypt.Net.BCrypt.Verify(
-                request.Password,
-                user.PasswordHash
-            );
-
-        if (!isPasswordValid)
-            return null;
 
         return _jwtService.GenerateToken(user);
     }
 }
+

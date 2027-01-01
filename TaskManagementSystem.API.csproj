@@ -4,6 +4,7 @@
 		<TargetFramework>net8.0</TargetFramework>
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>
+		<DefaultItemExcludes>$(DefaultItemExcludes);TaskManagementSystem.Tests/**;publish/**</DefaultItemExcludes>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -36,7 +37,8 @@
 	<ItemGroup>
   		<Compile Remove="TaskManagementSystem.Tests\**\*.cs" />
   		<EmbeddedResource Remove="TaskManagementSystem.Tests\**\*" />
- 		 <None Remove="TaskManagementSystem.Tests\**\*" />
+ 		<None Remove="TaskManagementSystem.Tests\**\*" />
+		<Content Remove="TaskManagementSystem.Tests\**\*" />
 	</ItemGroup>
 
 </Project>
