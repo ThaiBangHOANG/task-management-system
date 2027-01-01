@@ -4,42 +4,127 @@ on:
   push:
     branches:
       - main
+      - dev
+  pull_request:
+    branches:
+      - main
+      - dev
+
+permissions:
+  contents: read
 
 env:
-  IMAGE_NAME: saobang1983/task-api
+  IMAGE_NAME: docker.io/saobang1983/task-api
+  FRONTEND_ORIGIN: https://task-frontend-container.livelywave-91602587.francecentral.azurecontainerapps.io
 
 jobs:
-  build-and-deploy:
+  build-and-test:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore TaskManagementSystem.Tests/TaskManagementSystem.Tests.csproj
+
+      - name: Build and run tests
+        run: |
+          dotnet test TaskManagementSystem.Tests/TaskManagementSystem.Tests.csproj \
+            --configuration Release \
+            --no-restore \
+            --verbosity normal
+
+  build-and-deploy:
+    needs: build-and-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
 
       - name: Login to Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build Docker image
-        run: |
-          docker build -t $IMAGE_NAME:${{ github.sha }} .
-          docker tag $IMAGE_NAME:${{ github.sha }} $IMAGE_NAME:latest
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v4
 
-      - name: Push Docker image
-        run: |
-          docker push $IMAGE_NAME:${{ github.sha }}
-          docker push $IMAGE_NAME:latest
+      - name: Build and push Docker image
+        id: docker-build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.IMAGE_NAME }}:${{ github.sha }}
+            ${{ env.IMAGE_NAME }}:latest
 
       - name: Azure Login
         uses: azure/login@v2
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
-      - name: Deploy to Azure Container Apps
-        uses: azure/container-apps-deploy-action@v2
-        with:
-          resourceGroup: taskdb
-          containerAppName: task-api-container
-          imageToDeploy: saobang1983/task-api:latest
+            - name: Deploy immutable image to Azure
+        env:
+          IMAGE_DIGEST: ${{ steps.docker-build.outputs.digest }}
+        run: |
+          az containerapp update \
+            --name task-api-container \
+            --resource-group taskdb \
+            --image "$IMAGE_NAME@$IMAGE_DIGEST" \
+            --set-env-vars "AllowedOrigins__0=$FRONTEND_ORIGIN" \
+            --output none
+
+      - name: Verify deployment configuration
+        env:
+          IMAGE_DIGEST: ${{ steps.docker-build.outputs.digest }}
+        run: |
+          for attempt in {1..18}; do
+            CONFIG=$(az containerapp show \
+              --name task-api-container \
+              --resource-group taskdb \
+              --query "{
+                Image:properties.template.containers[0].image,
+                MinReplicas:properties.template.scale.minReplicas,
+                MaxReplicas:properties.template.scale.maxReplicas,
+                LatestRevision:properties.latestRevisionName,
+                ReadyRevision:properties.latestReadyRevisionName,
+                SqlSecret:properties.template.containers[0].env[?name=='ConnectionStrings__DefaultConnection'].secretRef,
+                JwtSecret:properties.template.containers[0].env[?name=='JwtSettings__Key'].secretRef,
+                AllowedOrigin:properties.template.containers[0].env[?name=='AllowedOrigins__0'].value
+              }" \
+              --output json)
+
+            if echo "$CONFIG" | jq -e \
+              --arg image "$IMAGE_NAME@$IMAGE_DIGEST" \
+              --arg origin "$FRONTEND_ORIGIN" \
+              '.Image == $image
+              and .MinReplicas == 0
+              and .MaxReplicas == 1
+              and .SqlSecret == ["sql-conn"]
+              and .JwtSecret == ["jwt-key"]
+              and .AllowedOrigin == [$origin]
+              and .LatestRevision != null
+              and .LatestRevision == .ReadyRevision'
+            then
+              echo "$CONFIG"
+              echo "Deployment configuration validated."
+              exit 0
+            fi
+
+            sleep 10
+          done
+
+          echo "$CONFIG"
+          echo "::error::Deployment configuration validation failed."
+          exit 1
